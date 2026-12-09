@@ -1,0 +1,252 @@
+/* ============================================================
+   LAPD Crime Analysis 2020–2024
+   Author: Keith K Ndebele
+   Purpose: Clean, validate, and consolidate four LAPD crime
+            tables into a single analysis-ready view.
+   ============================================================ */
+
+USE LAPD_Crime_Analysis_2020_2024;
+
+
+/* ------------------------------------------------------------
+   1. DATA PROFILING
+   ------------------------------------------------------------ */
+
+-- 1.1 Inspect schema: column names, data types, nullability
+
+SELECT
+    TABLE_NAME,
+    COLUMN_NAME,
+    DATA_TYPE,
+    CHARACTER_MAXIMUM_LENGTH,
+    IS_NULLABLE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'dbo'
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+-- 1.2 Row counts per source table
+
+SELECT 'CrimeIncidents' AS TableName, COUNT_BIG(*) AS TotalRows FROM CrimeIncidents
+UNION ALL
+SELECT 'VictimDetails',  COUNT_BIG(*) FROM VictimDetails
+UNION ALL
+SELECT 'CrimeDetails',   COUNT_BIG(*) FROM CrimeDetails
+UNION ALL
+SELECT 'CrimeLocation',  COUNT_BIG(*) FROM CrimeLocation;
+
+
+/* ------------------------------------------------------------
+   2. CONSOLIDATION VIEW
+   ------------------------------------------------------------ */
+
+CREATE OR ALTER VIEW CrimeAnalysis AS
+SELECT
+    i.DR_NO,
+    i.Date_Rptd,
+    i.Date_Occ,
+    i.Time_Occ,
+    i.[Part_1-2],
+    i.Crm_Cd_Desc,
+    i.Crm_Cd,
+    i.Crm_Cd_1,
+    i.Crm_Cd_2,
+    i.Crm_Cd_3,
+    i.Crm_Cd_4,
+    v.Vict_Age,
+    v.Vict_Sex,
+    v.Vict_Descent,
+    d.Mocodes,
+    d.Premis_Cd,
+    d.Premis_Desc,
+    d.Weapon_Used_Cd,
+    d.Weapon_Desc,
+    d.Status,
+    d.Status_Desc,
+    l.Area,
+    l.AREA_NAME,
+    l.Rpt_Dist_No,
+    l.LOCATION,
+    l.Cross_Street,
+    l.LAT,
+    l.LON
+FROM dbo.CrimeIncidents AS i
+LEFT JOIN dbo.VictimDetails AS v ON i.DR_NO = v.DR_NO
+LEFT JOIN dbo.CrimeDetails  AS d ON i.DR_NO = d.DR_NO
+LEFT JOIN dbo.CrimeLocation AS l ON i.DR_NO = l.DR_NO;
+GO
+
+-- Check the new table
+
+SELECT TOP 10 * 
+FROM CrimeAnalysis;
+
+
+/* ------------------------------------------------------------
+   3. REFERENTIAL INTEGRITY CHECKS
+   ------------------------------------------------------------ */
+
+-- 3.1 Incidents missing records in supporting tables
+
+SELECT
+    COUNT(*) AS TotalIncidents,
+    SUM(CASE WHEN v.DR_NO IS NULL THEN 1 ELSE 0 END) AS MissingVictimRecord,
+    SUM(CASE WHEN d.DR_NO IS NULL THEN 1 ELSE 0 END) AS MissingCrimeDetails,
+    SUM(CASE WHEN l.DR_NO IS NULL THEN 1 ELSE 0 END) AS MissingLocationRecord
+FROM dbo.CrimeIncidents AS i
+LEFT JOIN dbo.VictimDetails AS v ON i.DR_NO = v.DR_NO
+LEFT JOIN dbo.CrimeDetails  AS d ON i.DR_NO = d.DR_NO
+LEFT JOIN dbo.CrimeLocation AS l ON i.DR_NO = l.DR_NO;
+
+
+/* ------------------------------------------------------------
+   4. NULL / MISSING-VALUE AUDIT
+   ------------------------------------------------------------ */
+
+-- 4.1 Null counts on key fields
+
+SELECT
+    COUNT(*) AS TotalIncidents,
+    SUM(CASE WHEN Date_Rptd IS NULL THEN 1 ELSE 0 END) AS MissingReportDate,
+    SUM(CASE WHEN Date_Occ IS NULL THEN 1 ELSE 0 END) AS MissingOccurrenceDate,
+    SUM(CASE WHEN Crm_Cd_Desc IS NULL OR LTRIM(RTRIM(Crm_Cd_Desc)) = '' THEN 1 ELSE 0 END) AS MissingCrimeDescription,
+    SUM(CASE WHEN v.VictAge IS NULL THEN 1 ELSE 0 END) AS MissingVictimAge,
+    SUM(CASE WHEN v.VictSex IS NULL OR LTRIM(RTRIM(v.VictSex)) = '' THEN 1 ELSE 0 END) AS MissingVictimSex,
+    SUM(CASE WHEN d.Weapon_Used_Cd IS NULL THEN 1 ELSE 0 END) AS MissingWeaponCode,
+    SUM(CASE WHEN l.LAT IS NULL OR l.LON IS NULL THEN 1 ELSE 0 END) AS MissingCoordinates
+FROM dbo.CrimeIncidents AS i
+LEFT JOIN dbo.VictimDetails AS v ON i.DR_NO = v.DR_NO
+LEFT JOIN dbo.CrimeDetails  AS d ON i.DR_NO = d.DR_NO
+LEFT JOIN dbo.CrimeLocation AS l ON i.DR_NO = l.DR_NO;
+
+-- 4.2 Victim sex value distribution
+
+SELECT VictSex, COUNT(*) AS RecordCount
+FROM VictimDetails
+GROUP BY VictSex
+ORDER BY RecordCount DESC;
+
+-- 4.3 Weapon description value distribution
+
+SELECT Weapon_Desc, COUNT(*) AS RecordCount
+FROM dbo.CrimeDetails
+GROUP BY Weapon_Desc
+ORDER BY RecordCount DESC;
+
+-- 4.4 Weapon code / description completeness matrix
+
+SELECT
+    CASE
+        WHEN Weapon_Used_Cd IS NULL
+             AND (Weapon_Desc IS NULL OR LTRIM(RTRIM(Weapon_Desc)) = '')
+            THEN 'Both code and description missing'
+        WHEN Weapon_Used_Cd IS NULL
+             AND Weapon_Desc IS NOT NULL AND LTRIM(RTRIM(Weapon_Desc)) <> ''
+            THEN 'Code missing, description present'
+        WHEN Weapon_Used_Cd IS NOT NULL
+             AND (Weapon_Desc IS NULL OR LTRIM(RTRIM(Weapon_Desc)) = '')
+            THEN 'Code present, description missing'
+        ELSE 'Both code and description present'
+    END AS WeaponDataStatus,
+    COUNT(*) AS RecordCount
+FROM CrimeDetails
+GROUP BY
+    CASE
+        WHEN Weapon_Used_Cd IS NULL
+             AND (Weapon_Desc IS NULL OR LTRIM(RTRIM(Weapon_Desc)) = '')
+            THEN 'Both code and description missing'
+        WHEN Weapon_Used_Cd IS NULL
+             AND Weapon_Desc IS NOT NULL AND LTRIM(RTRIM(Weapon_Desc)) <> ''
+            THEN 'Code missing, description present'
+        WHEN Weapon_Used_Cd IS NOT NULL
+             AND (Weapon_Desc IS NULL OR LTRIM(RTRIM(Weapon_Desc)) = '')
+            THEN 'Code present, description missing'
+        ELSE 'Both code and description present'
+    END
+ORDER BY RecordCount DESC;
+
+
+/* ------------------------------------------------------------
+   5. PLACEHOLDER VALUE AUDIT (Victim data)
+   ------------------------------------------------------------ */
+
+-- 5.1 Placeholder or non-standard sex values
+
+SELECT VictSex, VictAge, VictDescent, COUNT(*) AS RecordCount
+FROM VictimDetails
+WHERE VictSex IS NULL
+   OR LTRIM(RTRIM(VictSex)) = ''
+   OR VictSex IN ('X', 'H', '-')
+GROUP BY VictSex, VictAge, VictDescent
+ORDER BY RecordCount DESC;
+
+-- 5.2 Negative ages
+
+SELECT VictSex, VictAge, VictDescent, COUNT(*) AS RecordCount
+FROM VictimDetails
+WHERE VictAge < 0
+GROUP BY VictSex, VictAge, VictDescent
+ORDER BY RecordCount DESC;
+
+
+/* ------------------------------------------------------------
+   6. STANDARDIZATION
+   ------------------------------------------------------------ */
+
+-- 6.1 Standardizing victim sex to M / F / Other / Missing
+
+SELECT
+    DR_NO,
+    VictSex AS OriginalVictSex,
+    CASE
+        WHEN VictSex IS NULL OR LTRIM(RTRIM(VictSex)) = '' THEN 'Missing'
+        WHEN VictSex IN ('M', 'F')                          THEN VictSex
+        ELSE 'Other/Unverified'
+    END AS CleanedVictSex
+FROM VictimDetails;
+
+
+/* ------------------------------------------------------------
+   7. CROSS-FIELD QUALITY CHECKS
+   ------------------------------------------------------------ */
+
+-- 7.1 Missing-value summary across joined data
+
+SELECT
+    SUM(CASE WHEN Mocodes     IS NULL OR LTRIM(RTRIM(Mocodes))     = '' THEN 1 ELSE 0 END) AS MissingMocodes,
+    SUM(CASE WHEN VictSex     IS NULL OR LTRIM(RTRIM(VictSex))     = '' THEN 1 ELSE 0 END) AS MissingVictimSex,
+    SUM(CASE WHEN VictDescent IS NULL OR LTRIM(RTRIM(VictDescent)) = '' THEN 1 ELSE 0 END) AS MissingVictimDescent,
+    SUM(CASE WHEN Premis_Desc IS NULL OR LTRIM(RTRIM(Premis_Desc)) = '' THEN 1 ELSE 0 END) AS MissingPremises,
+    SUM(CASE WHEN Weapon_Desc IS NULL OR LTRIM(RTRIM(Weapon_Desc)) = '' THEN 1 ELSE 0 END) AS MissingWeaponDescription,
+    COUNT(*) AS TotalRows
+FROM CrimeAnalysis;
+
+-- 7.2 Flag logical / range inconsistencies
+
+SELECT
+    i.DR_NO,
+    i.Date_Rptd,
+    i.DATE_OCC,
+    i.TIME_OCC,
+    v.VictAge,
+    l.LAT,
+    l.LON,
+    CASE
+        WHEN i.Date_Rptd < i.DATE_OCC                                THEN 'Report date before occurrence date'
+        WHEN v.VictAge < 0 OR v.VictAge > 110                        THEN 'Review victim age'
+        WHEN i.TIME_OCC NOT BETWEEN 0 AND 2359
+          OR CAST(i.TIME_OCC AS int) % 100 >= 60                     THEN 'Invalid time'
+        WHEN l.LAT = 0 AND l.LON = 0                                 THEN 'Placeholder coordinates'
+        WHEN l.LAT NOT BETWEEN 33 AND 35
+          OR l.LON NOT BETWEEN -119 AND -117                         THEN 'Review coordinates'
+    END AS QualityIssue
+FROM CrimeIncidents AS i
+LEFT JOIN VictimDetails AS v ON i.DR_NO = v.DR_NO
+LEFT JOIN CrimeLocation AS l ON i.DR_NO = l.DR_NO
+WHERE
+       (i.Date_Rptd < i.DATE_OCC)
+    OR (v.VictAge < 0 OR v.VictAge > 110)
+    OR (i.TIME_OCC NOT BETWEEN 0 AND 2359)
+    OR (CAST(i.TIME_OCC AS int) % 100 >= 60)
+    OR (l.LAT = 0 AND l.LON = 0)
+    OR (l.LAT NOT BETWEEN 33 AND 35 OR l.LON NOT BETWEEN -119 AND -117)
+ORDER BY QualityIssue;
