@@ -1,0 +1,647 @@
+USE LAPD_Crime_Analysis_2020_2024;
+
+/* ============================================================
+   SECTION 0: EXPLORING THE DATA
+   ============================================================ */
+
+SELECT DISTINCT Crm_Cd_Desc 
+FROM CrimeAnalysis
+ORDER BY Crm_Cd_Desc;
+
+SELECT TOP 10*
+FROM CrimeAnalysis
+
+SELECT *
+FROM CrimeDetails
+
+
+/* ============================================================
+   SECTION A: KPIs
+   ============================================================ */
+
+--K1 Total crimes
+
+SELECT COUNT(*) AS TotalCrimes
+FROM CrimeAnalysis;
+
+--K2 Violent crimes (first version)
+
+SELECT COUNT(*) AS ViolentCrimes
+FROM CrimeAnalysis
+WHERE Crm_Cd_Desc LIKE '%HOMICIDE%'
+   OR Crm_Cd_Desc LIKE '%MANSLAUGHTER%'
+   OR Crm_Cd_Desc LIKE '%RAPE%'
+   OR Crm_Cd_Desc LIKE '%SEXUAL PENETRATION%'
+   OR Crm_Cd_Desc LIKE '%ORAL COPULATION%'
+   OR Crm_Cd_Desc LIKE '%SODOMY%'
+   OR Crm_Cd_Desc LIKE '%ROBBERY%'
+   OR Crm_Cd_Desc LIKE '%ASSAULT%'
+   OR Crm_Cd_Desc LIKE '%BATTERY%'
+   OR Crm_Cd_Desc LIKE '%KIDNAP%';
+
+
+
+--K3 Most common weapon
+
+   SELECT TOP 1
+       Weapon_Desc AS MostCommonWeapon,
+       COUNT(*)    AS Cnt
+FROM CrimeAnalysis
+WHERE Weapon_Desc IS NOT NULL
+  AND LTRIM(RTRIM(Weapon_Desc)) NOT IN ('', 'UNKNOWN', 'NONE')
+  AND Weapon_Desc NOT LIKE 'UNKNOWN%'
+GROUP BY Weapon_Desc
+ORDER BY Cnt DESC;
+
+
+--K4 All KPIs in one row
+
+WITH Flagged AS (
+SELECT
+        Vict_Age,
+        Crm_Cd_Desc,
+ -- Layer 1: serious violent (homicide, rape, robbery, aggravated assault)
+CASE WHEN Crm_Cd_Desc = 'CRIMINAL HOMICIDE'
+               OR Crm_Cd_Desc LIKE 'RAPE,%'
+               OR Crm_Cd_Desc LIKE '%ROBBERY%'
+               OR Crm_Cd_Desc LIKE '%AGGRAVATED ASSAULT%'
+               OR Crm_Cd_Desc LIKE 'ASSAULT WITH DEADLY WEAPON%'
+             THEN 1 ELSE 0 END AS IsSeriousViolent,
+-- Tier 2: all violent
+CASE WHEN Crm_Cd_Desc = 'CRIMINAL HOMICIDE'
+               OR Crm_Cd_Desc LIKE 'MANSLAUGHTER%'
+               OR Crm_Cd_Desc LIKE 'RAPE,%'
+               OR Crm_Cd_Desc LIKE '%ROBBERY%'
+               OR Crm_Cd_Desc LIKE '%ASSAULT%'
+               OR Crm_Cd_Desc LIKE '%BATTERY%'
+               OR Crm_Cd_Desc LIKE '%KIDNAP%'
+               OR Crm_Cd_Desc LIKE '%LYNCHING%'
+               OR Crm_Cd_Desc = 'BRANDISH WEAPON'
+               OR Crm_Cd_Desc LIKE '%SHOTS FIRED%'
+               OR Crm_Cd_Desc LIKE 'DISCHARGE FIREARMS%'
+               OR Crm_Cd_Desc LIKE 'HUMAN TRAFFICKING%'
+               OR Crm_Cd_Desc LIKE '%SODOMY%'
+               OR Crm_Cd_Desc LIKE '%ORAL COPULATION%'
+               OR Crm_Cd_Desc LIKE '%SEXUAL PENETRATION%'
+               OR Crm_Cd_Desc LIKE 'SEX,UNLAWFUL%'
+               OR Crm_Cd_Desc LIKE 'INCEST%'
+               OR Crm_Cd_Desc LIKE 'BEASTIALITY%'
+               OR Crm_Cd_Desc LIKE 'LEWD/LASCIVIOUS ACTS WITH CHILD%'
+   THEN 1 ELSE 0 END AS IsViolent,
+ -- Minor as the recorded victim
+ CASE WHEN Vict_Age BETWEEN 1 AND 17 THEN 1 ELSE 0 END AS IsMinorVictim,
+ -- Child-specific crime types, even when the victim age is missing
+ CASE WHEN Vict_Age BETWEEN 1 AND 17
+               OR Crm_Cd_Desc LIKE 'CHILD %'
+               OR Crm_Cd_Desc LIKE 'CRM AGNST CHLD%'
+               OR Crm_Cd_Desc = 'DRUGS, TO A MINOR'
+               OR Crm_Cd_Desc LIKE 'LEWD/LASCIVIOUS ACTS WITH CHILD%'
+ THEN 1 ELSE 0 END AS IsChildRelated
+ FROM CrimeAnalysis
+),
+MostCommonWeapon AS (
+    SELECT TOP 1 Weapon_Desc, 
+            COUNT(*) AS Cnt
+    FROM CrimeAnalysis
+    WHERE Weapon_Desc IS NOT NULL
+      AND LTRIM(RTRIM(Weapon_Desc)) NOT IN ('', 'UNKNOWN', 'NONE')
+      AND Weapon_Desc NOT LIKE 'UNKNOWN%'
+    GROUP BY Weapon_Desc
+    ORDER BY Cnt DESC
+)
+SELECT COUNT(*)                                                    AS TotalCrimes,
+       SUM(IsSeriousViolent)                                       AS SeriousViolentCrimes,
+       CAST(100.0 * SUM(IsSeriousViolent) / COUNT(*) AS DECIMAL(5,2)) AS SeriousViolentPct,
+       SUM(IsViolent)                                              AS ViolentCrimes,
+       CAST(100.0 * SUM(IsViolent) / COUNT(*) AS DECIMAL(5,2))     AS ViolentPct,
+       SUM(IsMinorVictim)                                          AS MinorVictims,
+       SUM(IsChildRelated)                                         AS ChildRelatedCrimes,
+       (SELECT Weapon_Desc FROM MostCommonWeapon)                  AS MostCommonWeapon,
+       (SELECT Cnt FROM MostCommonWeapon)                          AS MostCommonWeaponCount
+FROM Flagged;
+
+
+/* ============================================================
+   SECTION B: AREAS AND CRIME TYPES
+   ============================================================ */
+
+---Q1.-Which areas in Los Angeles recorded the most crimes? 
+
+SELECT AREA_NAME AS AreaName,
+       COUNT(*) AS TotalCrimes,
+       CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER () AS DECIMAL(5,2)) AS PercntatageOfTotal
+FROM CrimeAnalysis 
+GROUP BY AREA_NAME
+ORDER BY TotalCrimes DESC; 
+
+---Q2.-Most popular crime by area in Los Angeles 
+
+SELECT
+    AREA_NAME                               AS AreaName,
+    Crm_Cd_Desc                             AS CrimeDescription,
+    COUNT(*)                                AS TotalCrimes,
+    CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER () AS DECIMAL(5,2)) AS PercentageOfTotal
+FROM CrimeAnalysis
+GROUP BY AREA_NAME, Crm_Cd_Desc          
+ORDER BY TotalCrimes DESC;
+
+
+----Q3.-The top 5 crime types within each area 
+
+WITH CrimesperArea AS (
+    SELECT AREA_NAME AS AreaName,
+           Crm_Cd_Desc AS CrimeDesc,
+           COUNT(*) AS Cnt,
+           ROW_NUMBER () OVER (Partition BY AREA_NAME ORDER BY COUNT(*)DESC) AS Rnked
+    FROM CrimeAnalysis
+    GROUP BY AREA_NAME,
+            Crm_Cd_Desc)
+SELECT AreaName,
+       Rnked AS Ranked,
+       CrimeDesc,
+       Cnt
+FROM CrimesperArea
+WHERE Rnked <= 5
+ORDER BY AreaName,
+         Rnked
+
+----Q4.-What are the top 10 most common crimes ? 
+
+SELECT TOP 10 Crm_Cd_Desc AS CrmCdDesc, 
+           COUNT(*) AS Cnt
+FROM CrimeAnalysis
+GROUP BY Crm_Cd_Desc
+ORDER BY Cnt DESC;
+
+----Q5.-What are least popular crimes
+
+SELECT TOP 10 Crm_Cd_Desc AS CrmCdDesc, 
+           COUNT(*) AS Cnt
+FROM CrimeAnalysis
+GROUP BY Crm_Cd_Desc
+ORDER BY Cnt ASC;
+
+
+/* ============================================================
+   SECTION C: TRENDS OVER TIME
+   ============================================================ */
+
+----- Q6. How many crime reports occurred each year? 
+
+SELECT
+    YEAR(DATE_OCC) AS CrimeYear,
+    COUNT(*) AS TotalReports
+FROM CrimeIncidents
+WHERE DATE_OCC IS NOT NULL
+GROUP BY YEAR(DATE_OCC)
+ORDER BY CrimeYear;
+
+
+---Q7. How has crime changed year over years? 
+
+WITH yearly AS (
+  SELECT YEAR([DATE_OCC]) AS Yr,
+         COUNT(*) AS Cnt
+  FROM CrimeAnalysis
+  GROUP BY YEAR([DATE_OCC])
+)
+SELECT Yr,
+       Cnt,
+       LAG(Cnt) OVER (ORDER BY Yr) AS PrevYear,
+       CAST(100.0 * (Cnt - LAG(Cnt) OVER (ORDER BY Yr))
+            / NULLIF(LAG(Cnt) OVER (ORDER BY Yr), 0) AS DECIMAL(6,2)) AS YoYPct
+FROM yearly
+ORDER BY Yr;
+
+
+----Q8. How does crime change by month? 
+
+SELECT
+    YEAR(DATE_OCC) AS CrimeYear,
+    MONTH(DATE_OCC) AS MonthNumber,
+    DATENAME(MONTH, DATE_OCC) AS MonthName,
+    COUNT(*) AS TotalReports
+FROM CrimeIncidents
+WHERE DATE_OCC IS NOT NULL
+GROUP BY
+    YEAR(DATE_OCC),
+    MONTH(DATE_OCC),
+    DATENAME(MONTH, DATE_OCC)
+ORDER BY CrimeYear, MonthNumber;
+
+---Q9 Which months had most crimes 
+
+SELECT MONTH(DATE_OCC)AS MonthNum,
+       DATENAME(MONTH, [DATE_OCC]) AS MonthName,
+       COUNT(*) AS Cnt
+FROM CrimeIncidents
+GROUP BY MONTH([DATE_OCC]),
+         DATENAME(MONTH, [DATE_OCC])
+ORDER BY Cnt DESC
+
+--Q10.On which days of the week do crimes occur most frequently 
+
+SELECT
+    DATENAME(WEEKDAY, DATE_OCC) AS DayName,
+    ((DATEDIFF(DAY, '19000101', DATE_OCC) % 7) + 7) % 7
+        AS DaySort,
+    COUNT(*) AS TotalReports
+FROM CrimeAnalysis
+WHERE Date_Occ IS NOT NULL
+GROUP BY
+    DATENAME(WEEKDAY, Date_Occ),
+    ((DATEDIFF(DAY, '19000101', Date_Occ) % 7) + 7) % 7
+ORDER BY TotalReports DESC;
+
+----Q11.At what times of day are incidents most frequent? 
+
+SELECT
+    CAST(TIME_OCC AS int) / 100              AS OccurrenceHour,
+    COUNT(*)                                 AS TotalReports
+FROM CrimeAnalysis
+WHERE TIME_OCC BETWEEN 0 AND 2359
+  AND CAST(TIME_OCC AS int) % 100 < 60
+GROUP BY CAST(TIME_OCC AS int) / 100
+ORDER BY TotalReports DESC;
+
+
+----Q12 Which day of the week and hour are not safe 
+
+WITH CrimeByDayAndHour AS
+(
+    SELECT
+        DATENAME(WEEKDAY, CAST(Date_Occ AS DATE)) AS DayOfWeek,
+        ((DATEDIFF(DAY, '19000101', CAST(Date_Occ AS DATE)) % 7) + 7) % 7 AS DaySort,
+        CAST(CAST(Time_Occ AS INT) / 100 AS INT) AS CrimeHour,
+        COUNT(*) AS TotalCrimes
+    FROM CrimeAnalysis
+    WHERE Date_Occ IS NOT NULL
+      AND Time_Occ IS NOT NULL
+      AND Time_Occ BETWEEN 0 AND 2359
+      AND Time_Occ = FLOOR(Time_Occ)
+      AND CAST(Time_Occ AS INT) % 100 < 60
+    GROUP BY
+        CAST(Date_Occ AS DATE),
+        CAST(CAST(Time_Occ AS INT) / 100 AS INT)
+)
+SELECT
+    DayOfWeek,
+    CrimeHour,
+    FORMAT(
+        TIMEFROMPARTS(CrimeHour, 0, 0, 0, 0),
+        'hh:mm tt'
+    ) AS HourLabel,
+    SUM(TotalCrimes) AS TotalCrimes
+FROM CrimeByDayAndHour
+GROUP BY
+    DayOfWeek,
+    DaySort,
+    CrimeHour
+ORDER BY
+    TotalCrimes DESC,
+    DaySort,
+    CrimeHour;
+
+--Q13 Daytime vs night time crime 
+
+WITH Periods AS
+(
+    SELECT
+        CASE
+            WHEN CAST(Time_Occ AS INT) BETWEEN 600 AND 1759
+                THEN 'Day (6am-6pm)'
+            WHEN CAST(Time_Occ AS INT) BETWEEN 1800 AND 2359
+              OR CAST(Time_Occ AS INT) BETWEEN 0 AND 559
+                THEN 'Night (6pm-6am)'
+        END AS Period
+    FROM CrimeAnalysis
+    WHERE Time_Occ IS NOT NULL
+      AND Time_Occ BETWEEN 0 AND 2359
+      AND Time_Occ = FLOOR(Time_Occ)
+      AND CAST(Time_Occ AS INT) % 100 < 60
+)
+SELECT
+    Period,
+    COUNT(*) AS TotalCrimes,
+    CAST(
+        100.0 * COUNT(*) / SUM(COUNT(*)) OVER ()
+        AS DECIMAL(5,1)
+    ) AS Percentage
+FROM Periods
+WHERE Period IS NOT NULL
+GROUP BY Period
+ORDER BY TotalCrimes DESC;
+
+----Q14----Which areas have the most night-time crime?
+
+WITH NightArea AS (
+    SELECT AREA_NAME,
+           CASE WHEN CAST(TIME_OCC AS INT) / 100 BETWEEN 6 AND 17 THEN 'Day' ELSE 'Night' END AS Period
+    FROM CrimeAnalysis
+    WHERE TIME_OCC BETWEEN 0 AND 2359
+)
+SELECT AREA_NAME AS AreaName,
+Period, 
+COUNT(*) AS TotalCrimes
+FROM NightArea
+WHERE Period = 'Night'
+GROUP BY AREA_NAME, Period
+ORDER BY AreaName, Period;
+
+----Q15-Which crime categories have the longest average reporting delays? 
+
+WITH Delay AS
+(
+    SELECT
+        Crm_Cd_Desc AS CrmCdDesc,
+        DATEDIFF(DAY, DATE_OCC, Date_Rptd) AS DaysToReport
+    FROM CrimeAnalysis
+    WHERE Date_Rptd IS NOT NULL
+      AND DATE_OCC IS NOT NULL
+      AND Date_Rptd >= DATE_OCC
+)
+SELECT TOP 10
+    CrmCdDesc,
+    COUNT(*) AS TotalReports,
+    CAST(AVG(DaysToReport * 1.0) AS DECIMAL(10,2)) AS AvgDaysToReport
+FROM Delay
+GROUP BY CrmCdDesc
+HAVING COUNT(*) > 1000
+ORDER BY AvgDaysToReport DESC;
+
+
+/* ============================================================
+   SECTION D: VICTIMS
+   ============================================================ */
+
+----Q16.-- Which crime involve minor victims (under 18)? 
+
+SELECT
+    Crm_Cd_Desc AS CrmDescription,
+    COUNT(*) AS TotalCrimes
+FROM CrimeAnalysis
+WHERE Vict_Age BETWEEN 1 AND 17
+GROUP BY Crm_Cd_Desc
+ORDER BY TotalCrimes DESC;
+
+ ---Q17--Who are the victims by age and sex? 
+
+WITH victgrp AS (
+SELECT Vict_Sex,
+       CASE WHEN Vict_Age <= 17 THEN '0-17'
+            WHEN Vict_Age <= 24 THEN '18-24'
+            WHEN Vict_Age <= 34 THEN '25-34'
+            WHEN Vict_Age <= 49 THEN '35-49'
+            WHEN Vict_Age <= 64 THEN '50-64'
+            ELSE '65+' END AS AgeGroup
+    FROM CrimeAnalysis
+    WHERE Vict_Age BETWEEN 1 AND 100
+      AND Vict_Sex IN ('M','F')
+)
+SELECT AgeGroup, 
+      Vict_Sex AS VictSex, 
+      COUNT(*) AS TotalVictims
+FROM victgrp
+GROUP BY AgeGroup, 
+         Vict_Sex;
+
+
+----Q17--What is the age distribution of victims? 
+
+WITH Banded AS
+(
+    SELECT
+        Vict_Age,
+        CASE
+            WHEN Vict_Age BETWEEN 1 AND 17 THEN '0-17'
+            WHEN Vict_Age BETWEEN 18 AND 24 THEN '18-24'
+            WHEN Vict_Age BETWEEN 25 AND 34 THEN '25-34'
+            WHEN Vict_Age BETWEEN 35 AND 49 THEN '35-49'
+            WHEN Vict_Age BETWEEN 50 AND 64 THEN '50-64'
+            WHEN Vict_Age BETWEEN 65 AND 100 THEN '65+'
+        END AS AgeGroup
+    FROM CrimeAnalysis
+    WHERE Vict_Age BETWEEN 1 AND 100
+      AND Vict_Age = FLOOR(Vict_Age)
+)
+SELECT
+    AgeGroup,
+    COUNT(*) AS TotalVictims
+FROM Banded
+WHERE AgeGroup IS NOT NULL
+GROUP BY AgeGroup
+ORDER BY MIN(
+    CASE AgeGroup
+        WHEN '0-17' THEN 1
+        WHEN '18-24' THEN 2
+        WHEN '25-34' THEN 3
+        WHEN '35-49' THEN 4
+        WHEN '50-64' THEN 5
+        WHEN '65+' THEN 6
+    END
+);
+
+---Q18 Which crime types affect each gender most? 
+        
+WITH ranked AS (
+    SELECT v.Vict_Sex        AS Victsex,
+           i.Crm_Cd_Desc     AS CrmCd,
+           COUNT(*)          AS Cnt,
+           RANK() OVER (PARTITION BY v.Vict_Sex
+                        ORDER BY COUNT(*) DESC) AS Rnk
+    FROM CrimeIncidents i
+    JOIN VictimDetails v ON v.DR_NO = i.DR_NO
+    WHERE v.Vict_Sex IN ('M','F')
+    GROUP BY v.Vict_Sex,
+             i.Crm_Cd_Desc
+)
+SELECT Victsex,
+       Rnk,
+       CrmCd,
+       Cnt
+FROM ranked
+WHERE Rnk <= 5
+ORDER BY Victsex,
+         Rnk;
+
+
+
+---Q19__ Victims by race 
+
+WITH labelled AS (
+  SELECT CASE Vict_Descent
+           WHEN 'H' THEN 'Hispanic/Latin/Mexican'
+           WHEN 'W' THEN 'White'
+           WHEN 'B' THEN 'Black'
+           WHEN 'O' THEN 'Other'
+           WHEN 'A' THEN 'Asian'
+           WHEN 'X' THEN 'Unknown'
+           ELSE 'Other/Unspecified' END AS Descent
+  FROM VictimDetails
+)
+SELECT Descent, COUNT(*) AS Cnt,
+       CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER () AS DECIMAL(5,1)) AS Pct
+FROM labelled
+GROUP BY Descent
+ORDER BY Cnt DESC;
+
+
+/* ============================================================
+   SECTION E: WEAPONS, PREMISES AND OUTCOMES
+   ============================================================ */
+
+----Q20-What are the top 10 weapons recorded? 
+
+SELECT Top 10
+       Weapon_Desc AS WeaponDescrp,
+       COUNT(*) AS Cnt
+FROM CrimeAnalysis
+WHERE Weapon_Desc IS NOT NULL
+  AND LTRIM(RTRIM(Weapon_Desc)) NOT IN ('', 'UNKNOWN', 'NONE')
+Group By Weapon_Desc
+Order by Cnt DESC
+
+---Q21 -Which types of premises have the most reported incidents? 
+
+SELECT TOP 10
+       Premis_Cd,
+       Premis_Desc,
+       Count(*) As TotalPremises
+FROM CrimeAnalysis
+WHERE Premis_Cd IS NOT NULL
+AND LTRIM(RTRIM(Premis_Cd)) NOT IN ('', 'UNKNOWN', 'NONE')
+GROUP BY Premis_Cd,
+         Premis_Desc       
+ORDER BY TotalPremises DESC
+
+--Q22-What is the arrest rate by area? 
+
+SELECT AREA_NAME AS AreaName,
+       COUNT(*) AS Totalcases,
+       SUM(Case When Status_Desc IN ('Adult Arrest','Juvenile Arrest') THEN 1 ELSE 0 END) AS Arrests,
+       CAST(100.0 * SUM(Case When Status_Desc IN ('Adult Arrest','Juvenile Arrest') THEN 1 ELSE 0 END) /
+       COUNT(*) AS DECIMAL(5,1)) AS ArrestRatePct
+FROM CrimeAnalysis
+GROUP BY AREA_NAME
+ORDER BY ArrestRatePct DESC
+
+
+/* ============================================================
+   SECTION F: GEOSPATIAL
+   ============================================================ */
+
+---Q23--Which street locations are the cime hotspots? (
+
+SELECT TOP 10
+       TRIM(LOCATION) AS Street,
+       AREA_NAME AS AreaName,
+       COUNT(*) AS Cnt
+FROM CrimeAnalysis
+WHERE LOCATION IS NOT NULL
+AND LTRIM(RTRIM(LOCATION)) NOT IN ('', 'UNKNOWN', 'NONE')
+GROUP BY TRIM(LOCATION),
+          AREA_NAME
+ORDER BY Cnt DESC
+
+--Q24__Crime density grid geographic hotspots 
+
+WITH geohotspot AS (
+SELECT ROUND(LAT,2) AS LatGrid, 
+       ROUND(LON,2) AS LonGrid,
+       Crm_Cd_Desc, COUNT(*) AS Cnt
+FROM CrimeAnalysis
+WHERE LAT <> 0 AND LON <> 0
+GROUP BY ROUND(LAT,2), 
+         ROUND(LON,2), 
+         Crm_Cd_Desc
+),
+ranked AS (
+SELECT LatGrid, 
+       LonGrid, 
+       Crm_Cd_Desc,
+       SUM(Cnt) OVER (PARTITION BY LatGrid, LonGrid) AS CellTotal,
+       ROW_NUMBER() OVER (PARTITION BY LatGrid, LonGrid ORDER BY Cnt DESC) AS Rn
+    FROM geohotspot
+)
+SELECT TOP 200 
+LatGrid, 
+LonGrid, 
+CellTotal, 
+Crm_Cd_Desc AS TopCrime
+FROM ranked
+WHERE Rn = 1
+ORDER BY CellTotal DESC;
+
+--Q24-----how does crime flow from area to type to outcome?
+
+WITH t AS (
+    SELECT AREA_NAME,
+           CASE WHEN Crm_Cd_Desc = 'CRIMINAL HOMICIDE'
+                  OR Crm_Cd_Desc LIKE 'RAPE,%'
+                  OR Crm_Cd_Desc LIKE '%ROBBERY%'
+                  OR Crm_Cd_Desc LIKE '%ASSAULT%'
+                  OR Crm_Cd_Desc LIKE '%BATTERY%'
+                  OR Crm_Cd_Desc LIKE '%KIDNAP%'
+                THEN 'Violent' ELSE 'Non-violent' END AS CrimeType,
+           CASE WHEN Status_Desc IN ('Adult Arrest','Juvenile Arrest')
+                THEN 'Arrest' ELSE 'No arrest' END AS Outcome
+    FROM CrimeAnalysis
+)
+SELECT AREA_NAME AS AreaName, CrimeType, Outcome, COUNT(*) AS TotalCrimes
+FROM t
+GROUP BY AREA_NAME, CrimeType, Outcome;
+
+----what is the makeup of crime in Los Angeles?
+
+WITH c AS (
+    SELECT Crm_Cd_Desc,
+           CASE
+                /* ---- Specific overrides FIRST (before broad LIKEs) ---- */
+                WHEN Crm_Cd_Desc = 'THEFT OF IDENTITY'
+                  OR Crm_Cd_Desc LIKE '%FORGERY%'
+                  OR Crm_Cd_Desc LIKE '%COUNTERFEIT%'
+                  OR Crm_Cd_Desc LIKE 'CREDIT CARDS%'
+                  OR Crm_Cd_Desc LIKE 'DOCUMENT WORTHLESS%'         THEN 'Fraud and identity'
+
+                WHEN Crm_Cd_Desc LIKE 'RAPE,%'
+                  OR Crm_Cd_Desc LIKE '%SEXUAL PENETRATION%'
+                  OR Crm_Cd_Desc LIKE 'SEX,UNLAWFUL%'
+                  OR Crm_Cd_Desc = 'INDECENT EXPOSURE'
+                  OR Crm_Cd_Desc LIKE 'CHILD ANNOYING%'             THEN 'Sexual offences'
+
+                /* ---- Violent (exclude sexual battery explicitly) ---- */
+                WHEN Crm_Cd_Desc = 'CRIMINAL HOMICIDE'
+                  OR Crm_Cd_Desc LIKE '%ROBBERY%'
+                  OR Crm_Cd_Desc LIKE '%ASSAULT%'
+                  OR Crm_Cd_Desc LIKE '%KIDNAP%'
+                  OR (Crm_Cd_Desc LIKE '%BATTERY%'
+                      AND Crm_Cd_Desc NOT LIKE '%SEXUAL CONTACT%')   THEN 'Violent'
+
+                /* ---- Vehicle ---- */
+                WHEN Crm_Cd_Desc LIKE '%VEHICLE%'
+                  OR Crm_Cd_Desc LIKE '%DRIVING WITHOUT OWNER%'      THEN 'Vehicular crimes'
+
+                /* ---- Theft & burglary (broad, but after specific fraud) ---- */
+                WHEN Crm_Cd_Desc LIKE '%THEFT%'
+                  OR Crm_Cd_Desc LIKE '%BURGLARY%'
+                  OR Crm_Cd_Desc LIKE '%SHOPLIFTING%'
+                  OR Crm_Cd_Desc LIKE '%PICKPOCKET%'
+                  OR Crm_Cd_Desc LIKE '%PURSE SNATCHING%'
+                  OR Crm_Cd_Desc LIKE '%BUNCO%'
+                  OR Crm_Cd_Desc LIKE '%EMBEZZLEMENT%'               THEN 'Theft and burglary'
+
+                /* ---- Vandalism ---- */
+                WHEN Crm_Cd_Desc LIKE '%VANDALISM%'
+                  OR Crm_Cd_Desc = 'ARSON'                           THEN 'Vandalism and arson'
+
+                ELSE 'Other'
+           END AS CrimeCategory
+    FROM CrimeAnalysis
+)
+SELECT CrimeCategory,
+       Crm_Cd_Desc AS CrimeType,
+       COUNT(*)    AS TotalCrimes
+FROM c
+GROUP BY CrimeCategory, Crm_Cd_Desc
+HAVING COUNT(*) > 1000
+ORDER BY CrimeCategory, TotalCrimes DESC;
