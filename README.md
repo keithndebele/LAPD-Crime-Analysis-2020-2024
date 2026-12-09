@@ -142,5 +142,6 @@ This project analyzes recorded police incidents, not every crime that occurred. 
 - [GitHub](https://github.com/keithndebele)
 - [LinkedIn](https://www.linkedin.com/in/ndebelekeithk/)
 - [Portfolio](https://keithkndebeleportfolio.lovable.app)
+- https://public.tableau.com/app/profile/keith.khaliphile.keith/vizzes
 
 *Aspiring Data Analyst | SQL | Python | Power BI | Tableau | Machine Learning*
