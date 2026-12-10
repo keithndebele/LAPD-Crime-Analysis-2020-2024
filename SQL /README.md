@@ -16,8 +16,8 @@ The work is split into two scripts:
 
 | # | Script | Purpose |
 |---|--------|---------|
-| 1 | [`01_data_cleaning_and_validation.sql`](./01_data_cleaning_and_validation.sql) | Profile, validate and consolidate the raw tables into one view |
-| 2 | [`02_crime_analysis_queries.sql`](./02_crime_analysis_queries.sql) | KPIs and exploratory analysis across areas, time, victims, weapons and geography |
+| 1 | [`01_Data_Cleaning_and_Validation`](./01_data_cleaning_and_validation.sql) | Profile, validate and consolidate the raw tables into one view |
+| 2 | [`02_LAPD_Crime_Analysis_2020_2024 Data Analysis on SQL`](./02_crime_analysis_queries.sql) | KPIs and exploratory analysis across areas, time, victims, weapons and geography |
 
 ---
 
@@ -33,6 +33,16 @@ The work is split into two scripts:
 - Which crime categories take longest to be reported?
 
 ---
+
+## What the data shows
+
+These figures come from the project's Power BI and Python builds of the same dataset. The queries in this repository answer the same questions, so you can reproduce them by running the script.
+
+- **Scale:** 1,004,894 reports. Volume rose from 199,847 (2020) to 235,259 (2022), then 232,345 (2023). 2024 holds only 127,567 records because the extract is incomplete.
+- **Where:** Central Precint (about 70K), 77th Street (62K) and Pacific (60K) record the most crime, but the top five districts account for only about 30% of reports.
+- **What:** stolen vehicles are the most common crime (about 115K), followed by simple battery and burglary from vehicles.
+- **Outcomes:** about 9% of reports end in an arrest, and the busiest area (Central) has one of the lowest arrest rates.
+- **Reporting:** identity theft averages 68 days to report against a median of 7, which is why the queries compare mean and median delays.
 
 ## Tech Stack
 
@@ -95,12 +105,15 @@ Queries are grouped into six sections, all running on the `CrimeAnalysis` view.
 
 | Area | Evidence |
 |------|----------|
-| Data quality | Profiling, null audits, placeholder detection, range and logic validation |
-| Data modelling | Multi-table consolidation into a reusable view |
-| Advanced SQL | CTEs, `ROW_NUMBER`, `RANK`, `LAG`, `SUM() OVER`, conditional aggregation |
-| Analytical thinking | Defining KPIs, tiered classifications, normalising to percentages and rates |
-| Domain framing | Translating public-safety questions into queries |
-| Documentation | Sectioned, commented scripts with a clear purpose for each query |
+| **Data quality** | Profiling, null audits, placeholder detection,duplicate detection, range and logic validation |
+|**Database design** |	Relational database design, table relationships, primary and foreign keys, database diagrams, normalization
+| **Data modelling** | Multi-table consolidation into a reusable view |
+| **CTEs** (`WITH`) | Year-over-year change, day vs night, age bands, top-N per group |
+| **Advanced SQL** | CTEs, `ROW_NUMBER`, `RANK`, `LAG`, `SUM() OVER`, conditional aggregation |
+| **Analytical thinking** | Defining KPIs, tiered classifications, normalising to percentages and rates |
+| **Domain framing**| Translating public-safety questions into useful queries |
+| **Documentation** | Sectioned, commented scripts with a clear purpose for each query |
+| **Spatial bucketing** | `ROUND(LAT, 2), ROUND(LON, 2)` grid (about 1 km cells) to find hotspots without GIS tools |
 
 ---
 
@@ -112,6 +125,20 @@ Queries are grouped into six sections, all running on the `CrimeAnalysis` view.
 4. Run `02_crime_analysis_queries.sql` section by section to reproduce the analysis.
 
 **Requirements:** SQL Server 2017+ (uses `TRIM`, `CREATE OR ALTER`) and SSMS or Azure Data Studio.
+
+## Business rules and definitions
+
+| Rules | Definition |
+| --- | --- |
+| **Violent (all)** | Homicide, manslaughter, rape, robbery, assault, battery, kidnapping, lynching, brandishing, shots fired, human trafficking and sexual offences against persons |
+| **Violent (serious)** | Homicide, rape, robbery and aggravated assault |
+| **Child-related** | Victim aged 1–17, or a child-specific offence type (for example child abuse, offences against children, drugs to a minor) |
+| **Valid victim age** | 1–100; anything else is treated as missing |
+| **Hour of day** | `TIME_OCC / 100`, with times above 2359 or with minutes of 60 or more excluded |
+| **Day / night** | Day 06:00–17:59, night 18:00–05:59 |
+| **Arrest** | Case status is `Adult Arrest` or `Juv Arrest`; this is a status, not a conviction |
+| **Weapon recorded** | Weapon description is not blank. A blank means *not recorded*, not *no weapon* |
+| **Coordinates** | `LAT` and `LON` of 0 are placeholders and are excluded |
 
 ---
 
@@ -127,5 +154,6 @@ Queries are grouped into six sections, all running on the `CrimeAnalysis` view.
 ## About the Author
 
 **Keith K Ndebele**
+
 Data analyst with a focus on SQL, data cleaning and exploratory analysis.
 
